@@ -11,11 +11,26 @@
 
 <section class="content-header">
   <h1>{{ individual.name|default:"Individual" }} <small>#{{ individual.id }}</small>
+    {% if not public_demo %}
     <a href="{% url 'individual_annotation_monitor' individual.id %}" class="btn btn-info btn-sm" style="margin-left:15px;">
       <i class="fa fa-eye"></i> Annotation Progress
     </a>
+    {% endif %}
   </h1>
 </section>
+
+{% if public_demo %}
+<section class="content">
+  <div class="callout callout-info" style="margin-bottom:0;">
+    <h4>Public demo genome</h4>
+    <p>
+      This is a read-only demonstration using a public reference genome. It is
+      not a patient sample and it is not a diagnostic report. Counts shown are
+      the variants actually loaded for this sample.
+    </p>
+  </div>
+</section>
+{% endif %}
 
 <section class="content">
 
@@ -110,9 +125,11 @@
             <div class="box-header with-border">
               <h3 class="box-title">Live Progress</h3>
               <div class="box-tools pull-right">
+                {% if not public_demo %}
                 <a href="{% url 'individual_annotate' individual.id %}" class="btn btn-xs btn-primary">
                   <i class="fa fa-play"></i> Start annotation
                 </a>
+                {% endif %}
               </div>
             </div>
             <div class="box-body">
@@ -179,10 +196,14 @@
 
     <!-- Downloads tab -->
     <div class="tab-pane" id="downloads">
+      {% if public_demo %}
+      <p>Downloads are not available on the public demo.</p>
+      {% else %}
       <ul>
         <li><a href="{% url 'individual_download' individual.id %}">Download Original VCF</a></li>
         <li><a href="{% url 'individual_download_annotated' individual.id %}">Download Annotated VCF (zip)</a></li>
       </ul>
+      {% endif %}
     </div>
 
   </div><!-- tab-content -->
@@ -192,6 +213,7 @@
 {% endblock %}
 
 {% block extra_js %}
+{% if not public_demo %}
 <script>
 (function() {
     var statusUrl = "{% url 'individual_annotation_status' individual.id %}";
@@ -259,4 +281,5 @@
     if (document.querySelector('#progress.active')) { startPolling(); }
 })();
 </script>
+{% endif %}
 {% endblock %}
