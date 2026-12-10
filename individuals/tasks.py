@@ -16,6 +16,8 @@ from variants.models import *
 
 # from mysql_bulk_insert import bulk_insert
 from django.shortcuts import render, get_object_or_404
+import contextlib
+import fcntl
 import os
 import shlex
 import shutil
@@ -205,8 +207,58 @@ def _detect_vcf_build(vcf_path):
     return 'hg38'
 
 
+def _individual_path(individual):
+    """Folder where an individual's upload and annotation files live."""
+    if individual.user:
+        return '%s/genomes/%s/%s' % (settings.BASE_DIR, slugify(individual.user.username), individual.id)
+    return '%s/genomes/public/%s' % (settings.BASE_DIR, individual.id)
+
+
+@contextlib.contextmanager
+def _annotation_lock(path):
+    """Non-blocking exclusive lock on <path>/.annotate.lock; yields True if held.
+
+    flock() is released by the kernel when the holder exits, including on
+    SIGKILL, so a killed worker can never leave a stale lock behind. All
+    Celery workers run in the same container, so they all see this lock.
+    """
+    handle = open(os.path.join(path, '.annotate.lock'), 'w')
+    try:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+            return
+        try:
+            yield True
+        finally:
+            fcntl.flock(handle, fcntl.LOCK_UN)
+    finally:
+        handle.close()
+
+
 @shared_task()
 def AnnotateVariants(individual_id):
+    """Annotate one individual, at most one run at a time.
+
+    Each "Annotate" request queues a full run, and every run starts with
+    rm -rf ann_* in the individual's folder. Two concurrent runs therefore
+    delete each other's working files (2026-12-10: six queued duplicates of
+    one sample were redelivered on a worker restart and collided). A second
+    request while a run holds the lock is dropped.
+    """
+    individual = get_object_or_404(Individual, pk=individual_id)
+    path = _individual_path(individual)
+    if not os.path.isdir(path):
+        return _annotate_variants(individual_id)
+    with _annotation_lock(path) as acquired:
+        if not acquired:
+            print('Annotation of individual %s is already running; skipping duplicate request.' % individual_id)
+            return 'skipped: already running'
+        return _annotate_variants(individual_id)
+
+
+def _annotate_variants(individual_id):
 
     print('Annotation Started!!!')
     start = datetime.datetime.now()
