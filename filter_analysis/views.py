@@ -506,7 +506,7 @@ def filter_family_analysis(request, query, args, exclude):
     for child in children:
         print('child', child)
         children_variants[child] = {}
-        query['individual_id__in'] = child
+        query['individual_id__in'] = [child]
         individual_variants = owned_variants(request).filter(individual__id=child, *args, **query).exclude(**exclude).values('id', 'chr', 'pos', 'genotype', 'gene')
         print('query', individual_variants.query)
         for variant in individual_variants:

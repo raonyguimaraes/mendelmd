@@ -18,8 +18,11 @@ def add(ind, chrom, pos, gt, gene, ref="A", alt="G"):
 class TrioInheritanceTests(TestCase):
     def setUp(self):
         self.user = get_user_model().objects.create_user("trio", "t@example.com", "pw-trio-123")
-        mk = lambda n: Individual.objects.create(name=n, user=self.user)
-        self.child, self.father, self.mother = mk("child"), mk("father"), mk("mother")
+        # Multi-digit ids on purpose: the child id arrives as a string, and
+        # `individual_id__in="13"` once iterated it as (1, 3), so compound het
+        # returned every gene whenever the child's id was >= 10.
+        mk = lambda pk, n: Individual.objects.create(pk=pk, name=n, user=self.user)
+        self.child, self.father, self.mother = mk(1013, "child"), mk(1011, "father"), mk(1012, "mother")
         # Recessive: both parents carriers, child homozygous.
         add(self.father, "1", 100, "0/1", "RECGENE"); add(self.mother, "1", 100, "0/1", "RECGENE")
         add(self.child, "1", 100, "1/1", "RECGENE")
