@@ -54,6 +54,15 @@ CREATE INDEX IF NOT EXISTS variants_variant_index_5e0eba2e
 """
 
 
+def _run_on_postgres(sql):
+    # CI and local dev run on SQLite, which has neither DO blocks nor hash
+    # indexes; the btree row-size limit this fixes is PostgreSQL-only anyway.
+    def run(apps, schema_editor):
+        if schema_editor.connection.vendor == 'postgresql':
+            schema_editor.execute(sql, params=None)
+    return run
+
+
 class Migration(migrations.Migration):
 
     dependencies = [
@@ -72,7 +81,7 @@ class Migration(migrations.Migration):
                 ),
             ],
             database_operations=[
-                migrations.RunSQL(FORWARD_SQL, REVERSE_SQL),
+                migrations.RunPython(_run_on_postgres(FORWARD_SQL), _run_on_postgres(REVERSE_SQL)),
             ],
         ),
     ]
