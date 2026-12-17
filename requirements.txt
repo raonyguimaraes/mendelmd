@@ -1,5 +1,5 @@
 wheel>=0.47.0
-Django>=5.2.17
+Django>=5.2.20
 psycopg2-binary
 django-allauth>=65.16.1
 django-debug-toolbar
