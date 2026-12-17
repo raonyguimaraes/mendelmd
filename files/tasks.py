@@ -4,7 +4,22 @@ from celery import shared_task
 from tasks.models import Task
 from .models import File
 from subprocess import check_output
+import subprocess
 import os
+
+def _parse_content_length(headers_text):
+    """Return the Content-Length value from HTTP headers, or None.
+
+    Pulled out of check_file() so the header parsing can be tested without
+    a database, a network call or a shell.
+    """
+    if not headers_text:
+        return None
+    for header_line in headers_text.splitlines():
+        if header_line.lower().startswith('content-length:'):
+            return header_line.split(':', 1)[1].strip()
+    return None
+
 
 @shared_task()
 def check_file(task_id):
@@ -26,11 +41,12 @@ def check_file(task_id):
      
         file.name = os.path.basename(file.location)
 
-        command = 'curl -sI {} | grep Content-Length'.format(file.location)
-        output = check_output(command, shell=True)
-
-        # print()
-        size = output.split()[1]
+        # file.location is an editable model field; never let it reach a shell.
+        result = subprocess.run(
+            ['curl', '-sI', file.location], capture_output=True, text=True)
+        size = _parse_content_length(result.stdout)
+        if size is None:
+            raise ValueError('No Content-Length header returned for %s' % file.location)
 
         file.size = int(size)
         # file.human_size = human_size(file.size)
@@ -54,9 +70,8 @@ def check_file(task_id):
 
         path = '/'.join(file.location.split('/')[:-1])
 
-        command = 'ls -lah {}'.format(path)
-        output = check_output(command, shell=True)
-        file.last_output = output.decode('utf-8')
+        result = subprocess.run(['ls', '-lah', path], capture_output=True, text=True)
+        file.last_output = result.stdout
 
         filename, file_extension = os.path.splitext(file.location)
 
@@ -67,9 +82,9 @@ def check_file(task_id):
 
         file.extension = file_extension
 
-        command = 'file {}'.format(file.location)
-        output = check_output(command, shell=True)
-        file.file_type = ' '.join(output.decode('utf-8').strip().split(' ')[1:])
+        result = subprocess.run(['file', file.location], capture_output=True, text=True)
+        file.file_type = ' '.join(
+            result.stdout.strip().split(' ')[1:])
 
         file.name = os.path.basename(file.location)
         # print(os.stat(file.location))
