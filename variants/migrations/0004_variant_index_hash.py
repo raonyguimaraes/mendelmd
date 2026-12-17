@@ -57,14 +57,14 @@ CREATE INDEX IF NOT EXISTS variants_variant_index_5e0eba2e
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('variants', '0002_slim_variant_indexes'),
+        ('variants', '0003_read_depth_nullable'),
     ]
 
     operations = [
         migrations.SeparateDatabaseAndState(
             state_operations=[
                 # Django has no hash-index field option, so the column carries
-                # no db_index and migration 0003 owns the index instead.
+                # no db_index and migration 0004 owns the index instead.
                 migrations.AlterField(
                     model_name='variant',
                     name='index',
