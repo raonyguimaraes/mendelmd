@@ -2,6 +2,7 @@
 
 # Create your tasks here
 from __future__ import absolute_import, unicode_literals
+import re
 from celery import shared_task
 
 # from celery.task import Task
@@ -207,6 +208,22 @@ def _detect_vcf_build(vcf_path):
     return 'hg38'
 
 
+def _user_error(exc):
+    """Turn an annotation exception into a message safe to show the sample's owner.
+
+    The full exception (with server paths) goes to the worker log; users only see this.
+    """
+    text = str(exc)
+    m = re.search(r'No VEP cache for (GRCh\d+)', text)
+    if m:
+        return ('This server cannot annotate %s (%s) VCF files yet. Please contact us, or upload a %s VCF.'
+                % (m.group(1), 'hg19' if m.group(1) == 'GRCh37' else 'hg38',
+                   'GRCh38/hg38' if m.group(1) == 'GRCh37' else 'GRCh37/hg19'))
+    if 'VEP exited with code' in text:
+        return 'Variant annotation (VEP) failed on this file. We have been notified and will look into it.'
+    return 'Annotation failed (%s). We have been notified and will look into it.' % type(exc).__name__
+
+
 def _individual_path(individual):
     """Folder where an individual's upload and annotation files live."""
     if individual.user:
@@ -266,6 +283,7 @@ def _annotate_variants(individual_id):
     individual = get_object_or_404(Individual, pk=individual_id)
 
     individual.status = 'running'
+    individual.error_message = ''
     individual.save()
     
 
@@ -330,8 +348,9 @@ def _annotate_variants(individual_id):
             # kept this sample's folder as its working directory.
             print('Annotation failed for individual %s: %s' % (individual.id, exc))
             individual.status = 'failed'
+            individual.error_message = _user_error(exc)
             individual.annotation_time = datetime.datetime.now() - start
-            individual.save(update_fields=['status', 'annotation_time'])
+            individual.save(update_fields=['status', 'error_message', 'annotation_time'])
             os.chdir(settings.BASE_DIR)
             return
         os.chdir(path)
@@ -386,6 +405,11 @@ Now we need to insert this data to the database.
 
     else:
         individual.status = 'failed'
+        if not os.path.exists('sample.vcf'):
+            individual.error_message = ('No VCF could be read from the upload. Supported formats: '
+                                        '.vcf, .vcf.gz, .zip, .tar.gz, .rar.')
+        else:
+            individual.error_message = 'Annotation produced no output. We have been notified and will look into it.'
         message = """The Individual %s failed to be annotated!\n
                 It took %s to execute.
                 """ % (individual.name, elapsed)
@@ -743,8 +767,10 @@ def PopulateVariants(individual_id):
         # 0003) with only 38% of its variants in the table.
         print('Populate failed for individual %s: %s' % (individual.id, exc))
         individual.status = 'failed'
+        individual.error_message = ('Annotation finished, but loading the variants into the database failed. '
+                                    'We have been notified and will look into it.')
         individual.insertion_time = datetime.datetime.now() - start
-        individual.save(update_fields=['status', 'insertion_time'])
+        individual.save(update_fields=['status', 'error_message', 'insertion_time'])
         raise
 
     individual.insertion_time = datetime.datetime.now() - start

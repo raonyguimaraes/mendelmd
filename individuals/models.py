@@ -45,6 +45,8 @@ class Individual(models.Model):
 
     annotation_time = models.CharField(max_length=200, null=True, blank=True)
     insertion_time = models.CharField(max_length=200, null=True, blank=True)
+    # Why the last annotation/insert failed, in words safe to show the owner (no server paths).
+    error_message = models.TextField(blank=True, default='', editable=False)
 
     def __str__(self):
         return self.name

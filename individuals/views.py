@@ -732,6 +732,9 @@ def annotation_status(request, individual_id):
     if not has_log and individual.status == 'new':
         fallback_stage = 'not_started'
         fallback_message = 'Annotation has not been queued yet. Click Start annotation.'
+    if individual.status == 'failed' and individual.error_message:
+        # The progress file may still say an earlier stage; the reason for the failure wins.
+        progress['message'] = individual.error_message
 
     data = {
         'id': individual.id,
