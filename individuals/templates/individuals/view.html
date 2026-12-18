@@ -75,6 +75,8 @@
           No variants found in the annotation output.
         {% elif individual.status == 'running' %}
           Annotation is in progress — check back shortly.
+        {% elif individual.status == 'failed' %}
+          Annotation failed.{% if individual.error_message %} {{ individual.error_message }}{% endif %}
         {% else %}
           Annotation not yet started (status: {{ individual.status }}).
         {% endif %}

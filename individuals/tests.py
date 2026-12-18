@@ -105,3 +105,76 @@ class AnnotationLockTest(TestCase):
                 run.assert_not_called()
                 self.assertEqual(tasks.AnnotateVariants(52), 'ran')
                 run.assert_called_once_with(52)
+
+
+class FailureReasonTest(TestCase):
+    """A failed sample must tell its owner why, without leaking server paths (sample 47, 2026-12-08)."""
+
+    def setUp(self):
+        from django.contrib.auth.models import User
+        from individuals.models import Individual
+        self.user = User.objects.create_user('owner', password='pw')
+        self.ind = Individual.objects.create(user=self.user, name='exome', status='new')
+
+    def test_user_error_messages(self):
+        from individuals.tasks import _user_error
+        msg = _user_error(RuntimeError('No VEP cache for GRCh37 (expected /pynnotator/pynnotator/data/vep_data/'
+                                       'homo_sapiens/115_GRCh37): this server cannot annotate GRCh37 VCFs'))
+        self.assertIn('GRCh37 (hg19)', msg)
+        self.assertNotIn('/pynnotator', msg)
+        self.assertIn('VEP', _user_error(RuntimeError('VEP exited with code 2; see vep/vep.log')))
+        other = _user_error(ValueError('/home/raony/dev/secret/path broke'))
+        self.assertIn('ValueError', other)
+        self.assertNotIn('/home', other)
+
+    def test_annotation_exception_stores_reason_and_rerun_clears_it(self):
+        import os
+        import shutil
+        import tempfile
+        from unittest import mock
+        from django.test import override_settings
+        from individuals.tasks import AnnotateVariants
+
+        base = tempfile.mkdtemp()
+        cwd = os.getcwd()
+        try:
+            folder = os.path.join(base, 'genomes', 'owner', str(self.ind.id))
+            os.makedirs(folder)
+            with open(os.path.join(folder, 'a.vcf'), 'w') as fh:
+                fh.write('##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n')
+            self.ind.vcf_file.name = 'genomes/owner/%s/a.vcf' % self.ind.id
+            self.ind.save()
+            boom = mock.Mock(side_effect=RuntimeError('No VEP cache for GRCh37 (expected /x/y)'))
+            with override_settings(BASE_DIR=base), \
+                    mock.patch('pynnotator.annotator.Annotator', return_value=mock.Mock(run=boom)), \
+                    mock.patch('individuals.tasks.PopulateVariants.delay'):
+                AnnotateVariants(self.ind.id)
+            self.ind.refresh_from_db()
+            self.assertEqual(self.ind.status, 'failed')
+            self.assertIn('GRCh37', self.ind.error_message)
+
+            def write_output():
+                os.makedirs('ann_sample', exist_ok=True)
+                with open('ann_sample/annotation.final.vcf', 'w') as fh:
+                    fh.write('##fileformat=VCFv4.2\n')
+            ok = mock.Mock(side_effect=write_output)
+            with override_settings(BASE_DIR=base), \
+                    mock.patch('pynnotator.annotator.Annotator', return_value=mock.Mock(run=ok)), \
+                    mock.patch('individuals.tasks.PopulateVariants.delay'):
+                AnnotateVariants(self.ind.id)
+            self.ind.refresh_from_db()
+            self.assertEqual(self.ind.status, 'annotated')
+            self.assertEqual(self.ind.error_message, '')
+        finally:
+            os.chdir(cwd)
+            shutil.rmtree(base, ignore_errors=True)
+
+    def test_status_api_and_list_show_reason(self):
+        self.ind.status = 'failed'
+        self.ind.error_message = 'This server cannot annotate GRCh37 (hg19) VCF files yet.'
+        self.ind.save()
+        self.client.force_login(self.user)
+        data = self.client.get('/individuals/annotation/%s/status/' % self.ind.id).json()
+        self.assertEqual(data['message'], self.ind.error_message)
+        page = self.client.get('/individuals/').content.decode()
+        self.assertIn('cannot annotate GRCh37', page)
