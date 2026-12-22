@@ -448,10 +448,16 @@ def list(request):
     args.append(Q(user=request.user) | Q(shared_with_users=request.user) | Q(shared_with_groups__members=request.user))
     
     if request.user.is_staff:
-        individuals = Individual.objects.all()
+        individuals = Individual.objects.all().order_by("-id")
     else:
         individuals = Individual.objects.filter(*args).order_by("-id")
-    
+
+    # "Hide from list" clears is_featured; hidden samples stay reachable via ?hidden=1.
+    show_hidden = request.GET.get('hidden') == '1'
+    hidden_count = individuals.filter(is_featured=False).count()
+    if not show_hidden:
+        individuals = individuals.filter(is_featured=True)
+
     ind_featured = Individual.objects.filter(is_featured= True).order_by("id")
     # paginator = Paginator(individuals, 25) # Show 25 contacts per page
            
@@ -474,7 +480,8 @@ def list(request):
 #    individuals = Individual.objects.annotate(number_of_variants=Count('variant'))
     
     
-    return render(request, 'individuals/list.html', {'individuals': individuals, 'groups':groups, 'ind_featured':ind_featured})
+    return render(request, 'individuals/list.html', {'individuals': individuals, 'groups':groups, 'ind_featured':ind_featured,
+                  'show_hidden': show_hidden, 'hidden_count': hidden_count})
 
 
 @login_required

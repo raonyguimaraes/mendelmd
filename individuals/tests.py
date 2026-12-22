@@ -178,3 +178,45 @@ class FailureReasonTest(TestCase):
         self.assertEqual(data['message'], self.ind.error_message)
         page = self.client.get('/individuals/').content.decode()
         self.assertIn('cannot annotate GRCh37', page)
+
+
+class HideFromListTest(TestCase):
+    """"Hide from list" used to set a flag no page read; it must now actually hide the sample."""
+
+    def setUp(self):
+        from django.contrib.auth.models import User
+        from individuals.models import Individual
+        self.user = User.objects.create_user('owner', password='pw')
+        self.keep = Individual.objects.create(user=self.user, name='keep-me', status='populated')
+        self.old = Individual.objects.create(user=self.user, name='old-test-run', status='new')
+        self.client.force_login(self.user)
+
+    def _hide(self, ind):
+        return self.client.post('/individuals/', {'individuals': [ind.id], 'selectionField': 'Hide'})
+
+    def test_hide_removes_from_list_and_hidden_link_shows_it(self):
+        self._hide(self.old)
+        self.old.refresh_from_db()
+        self.assertFalse(self.old.is_featured)
+        page = self.client.get('/individuals/').content.decode()
+        self.assertIn('keep-me', page)
+        self.assertNotIn('old-test-run', page)
+        self.assertIn('Show 1 hidden sample', page)
+        page = self.client.get('/individuals/?hidden=1').content.decode()
+        self.assertIn('old-test-run', page)
+        self.assertIn('(hidden)', page)
+
+    def test_show_brings_it_back(self):
+        self._hide(self.old)
+        self.client.post('/individuals/', {'individuals': [self.old.id], 'selectionField': 'Show'})
+        page = self.client.get('/individuals/').content.decode()
+        self.assertIn('old-test-run', page)
+        self.assertNotIn('hidden sample', page)
+
+    def test_cannot_hide_someone_elses_sample(self):
+        from django.contrib.auth.models import User
+        from individuals.models import Individual
+        other = Individual.objects.create(user=User.objects.create_user('other', password='pw'), name='theirs')
+        self._hide(other)
+        other.refresh_from_db()
+        self.assertTrue(other.is_featured)

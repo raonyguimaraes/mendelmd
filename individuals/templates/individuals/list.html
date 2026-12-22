@@ -92,12 +92,17 @@
         {% endif %}
     </span>
 </div>
-<form action="." method="post">
+{% if show_hidden %}
+<p><a href="?">Hide the {{ hidden_count }} hidden sample{{ hidden_count|pluralize }}</a></p>
+{% elif hidden_count %}
+<p><a href="?hidden=1">Show {{ hidden_count }} hidden sample{{ hidden_count|pluralize }}</a></p>
+{% endif %}
+<form action="{% if show_hidden %}?hidden=1{% else %}.{% endif %}" method="post">
     {% csrf_token %}
     {{ form.as_p }}
     <select name="selectionField">
-        <option value="Show" >Show on Grid</option>
-        <option value="Hide" >Hide on Grid</option>
+        <option value="Show" >Show in list</option>
+        <option value="Hide" >Hide from list</option>
         <option value="Delete" >Delete</option>
         <option value="Populate" >Populate</option>
         <option value="Annotate" >Annotate</option>
@@ -133,7 +138,7 @@
             <td>{{ individual.id }}</td>
 
             <td>
-                <a href="{% url 'individual_view' individual.id %}">{{ individual.name }}</a>
+                <a href="{% url 'individual_view' individual.id %}">{{ individual.name }}</a>{% if not individual.is_featured %} <small class="text-muted">(hidden)</small>{% endif %}
             </td>
             <td>{{ individual.vcf_file }}</td>
             <td>{{ individual.status }}{% if individual.status == 'failed' and individual.error_message %}<br><small class="text-danger">{{ individual.error_message }}</small>{% endif %}</td>
