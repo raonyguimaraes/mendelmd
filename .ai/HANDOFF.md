@@ -63,3 +63,11 @@ Ledger: no BR id yet; the earlier fixes are under BR-061 and BR-065 in `raonygui
   it on. Auto-linking trusts Google's email verification.
 - The login page has two forms, navbar and page. Scripted checks must take only the first
   `csrfmiddlewaretoken`.
+
+## Update 2026-12-28 (Claude, laptop)
+
+- Creating the OAuth client is blocked: Google Cloud requires 2-Step Verification on the owning account, it is off,
+  and Rao chose not to enable it for now. Nothing was created in Google Cloud; production is unchanged.
+- Branch `agent/claude/google-404`: `/accounts/google/` returns 404 while no OAuth client is configured (option (b)
+  above), and works again by itself once one is added. `manage.py test`: 112 OK (Python 3.11, pinned requirements).
+- Not deployed. dev.mendelmd.org is unchanged.
