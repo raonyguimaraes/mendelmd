@@ -35,4 +35,6 @@ python3 manage.py celery &
 
 # Start server
 echo "Starting server"
-gunicorn mendelmd.wsgi:application --bind 0.0.0.0:8000 --workers 3 --timeout 120
+# --worker-tmp-dir /dev/shm: the worker heartbeat file lives in RAM, so slow disk I/O on the
+# host cannot make gunicorn kill a healthy worker (WORKER TIMEOUT with no slow request).
+gunicorn mendelmd.wsgi:application --bind 0.0.0.0:8000 --workers 3 --timeout 120 --worker-tmp-dir /dev/shm
