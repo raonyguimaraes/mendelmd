@@ -31,5 +31,5 @@ jobs:
       - name: Run tests
         env:
           SECRET_KEY: ci-only-not-a-secret
-        run: python manage.py test files individuals tasks settings --verbosity=2
+        run: python manage.py test files individuals tasks settings dashboard --verbosity=2
 
