@@ -51,7 +51,7 @@ Ledger: no BR id yet; the earlier fixes are under BR-061 and BR-065 in `raonygui
    - `/accounts/google/login/` returns 302 to accounts.google.com, not 500;
    - a real sign-in by Rao lands on the dashboard;
    - `socialaccount_socialaccount` gains 1 row;
-   - the WORKER/500 count for `/accounts/google/` in nginx logs drops to 0.
+   - the count of 500s for `/accounts/google/` in nginx logs drops to 0.
 4. Delete the credentials file (`trash`), record the evidence on the ledger, and update the memory note
    `mendelmd-variant-load-integrity.md`.
 
