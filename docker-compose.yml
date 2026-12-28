@@ -21,6 +21,9 @@ services:
    env_file:
      - path: .env.email
        required: false
+     # SECRET_KEY and DB_PASSWORD (server-only, see .env.secrets.example)
+     - path: .env.secrets
+       required: true
    volumes:
      - .:/code
      - /home/raony/dev/pynnotator:/pynnotator

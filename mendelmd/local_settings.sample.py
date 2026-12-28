@@ -7,7 +7,7 @@ DATABASES = {
     }
 }
 
-SECRET_KEY = '*efl#$$!@93)8397wwf8hy3873&ad8h7d2w-JKFCGYURaonyGUimaraesCorreayus5mzcx&@'
+SECRET_KEY = 'change-me'  # generate: python3 -c "import secrets; print(secrets.token_urlsafe(50))"
 DEBUG = True
 #EMAIL_BACKEND = 'django.core.mail.backends.smtp.EmailBackend'
 #EMAIL_HOST = 'smtp.gmail.com'
