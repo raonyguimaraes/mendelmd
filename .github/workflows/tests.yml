@@ -8,6 +8,28 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Production runs on Postgres; SQLite hides Postgres-only behaviour (index limits,
+        # e.g. the btree on Variant.index that silently truncated HG002).
+        db: [sqlite, postgres]
+
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_PASSWORD: ci-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+
+    env:
+      SECRET_KEY: ci-only-not-a-secret
+      DB_ENGINE: ${{ matrix.db == 'postgres' && 'postgres' || '' }}
+      DB_PASSWORD: ci-only
+      DB_HOST: localhost
 
     steps:
       - uses: actions/checkout@v4
@@ -22,14 +44,13 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.stable.txt
+          pip check
 
       - name: Django checks
-        env:
-          SECRET_KEY: ci-only-not-a-secret
         run: python manage.py check
 
-      - name: Run tests
-        env:
-          SECRET_KEY: ci-only-not-a-secret
-        run: python manage.py test files individuals tasks settings dashboard --verbosity=2
+      - name: Migrations are complete
+        run: python manage.py makemigrations --check --dry-run
 
+      - name: Run tests
+        run: python manage.py test files individuals tasks settings dashboard --verbosity=2
