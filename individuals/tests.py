@@ -220,3 +220,65 @@ class HideFromListTest(TestCase):
         self._hide(other)
         other.refresh_from_db()
         self.assertTrue(other.is_featured)
+
+
+class DownloadVcfTest(TestCase):
+    """The download used to gunzip a .vcf.gz into memory and send text under the .gz name."""
+
+    def setUp(self):
+        import gzip
+        import os
+        import shutil
+        import tempfile
+        from django.conf import settings
+        from django.contrib.auth import get_user_model
+        from individuals.models import Individual
+        User = get_user_model()
+        self.owner = User.objects.create_user('dl-owner', password='x')
+        self.other = User.objects.create_user('dl-other', password='x')
+        root = os.path.join(settings.BASE_DIR, 'genomes')
+        os.makedirs(root, exist_ok=True)
+        self.dir = tempfile.mkdtemp(prefix='test-download-', dir=root)
+        self.addCleanup(shutil.rmtree, self.dir)
+        self.vcf = os.path.join(self.dir, 'sample.vcf.gz')
+        with gzip.open(self.vcf, 'wb') as f:
+            f.write(b'##fileformat=VCFv4.2\n')
+        with open(os.path.join(self.dir, 'annotation.final.vcf.zip'), 'wb') as f:
+            f.write(b'PK\x03\x04zip')
+        rel = os.path.relpath(self.vcf, settings.BASE_DIR)
+        self.rel_ind = Individual.objects.create(name='rel', user=self.owner, vcf_file=rel)
+        self.abs_ind = Individual.objects.create(name='abs', user=self.owner, vcf_file=self.vcf)
+
+    def get(self, user, url):
+        self.client.force_login(user)
+        r = self.client.get(url)
+        body = b''.join(r.streaming_content) if getattr(r, 'streaming', False) else r.content
+        return r, body
+
+    def test_owner_gets_exact_gzip_bytes(self):
+        raw = open(self.vcf, 'rb').read()
+        for ind in (self.rel_ind, self.abs_ind):
+            r, body = self.get(self.owner, '/individuals/download/%d/' % ind.id)
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(body, raw)
+            self.assertEqual(body[:2], b'\x1f\x8b')
+            self.assertIn('sample.vcf.gz', r['Content-Disposition'])
+
+    def test_annotated_zip(self):
+        r, body = self.get(self.owner, '/individuals/download_annotated/%d/' % self.rel_ind.id)
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(body, b'PK\x03\x04zip')
+        self.assertIn('sample.annotated.mendelmd.vcf.zip', r['Content-Disposition'])
+
+    def test_other_user_404(self):
+        r, _ = self.get(self.other, '/individuals/download/%d/' % self.rel_ind.id)
+        self.assertEqual(r.status_code, 404)
+
+    def test_missing_or_outside_file_404(self):
+        from individuals.models import Individual
+        missing = Individual.objects.create(name='m', user=self.owner, vcf_file='genomes/nope/1/x.vcf.gz')
+        outside = Individual.objects.create(name='o', user=self.owner, vcf_file='/etc/passwd')
+        traversal = Individual.objects.create(name='t', user=self.owner, vcf_file='genomes/../manage.py')
+        for ind in (missing, outside, traversal):
+            r, _ = self.get(self.owner, '/individuals/download/%d/' % ind.id)
+            self.assertEqual(r.status_code, 404, ind.vcf_file.name)

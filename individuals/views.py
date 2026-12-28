@@ -16,7 +16,7 @@ from django.db.models import Max
 from django.db.models import Min
 from django.db.models import Q
 from django.db.models import Sum
-from django.http import HttpResponse, HttpResponseForbidden, JsonResponse as DjangoJsonResponse
+from django.http import FileResponse, HttpResponse, HttpResponseForbidden, JsonResponse as DjangoJsonResponse
 from django.shortcuts import get_object_or_404
 from django.shortcuts import redirect
 from django.shortcuts import render
@@ -512,64 +512,35 @@ def populate_mongo(request, individual_id):
     return redirect('individuals_list')
 
 
+def _stored_file_path(name):
+    """Absolute path of a file under BASE_DIR/genomes; Http404 if it is outside it or missing.
+
+    vcf_file names are stored both relative ('genomes/<user>/<id>/x.vcf.gz') and absolute ('/code/genomes/...').
+    """
+    name = str(name or '')
+    if not name:
+        raise Http404
+    path = os.path.realpath(name if os.path.isabs(name) else os.path.join(settings.BASE_DIR, name))
+    root = os.path.realpath(os.path.join(settings.BASE_DIR, 'genomes'))
+    if not path.startswith(root + os.sep) or not os.path.isfile(path):
+        raise Http404
+    return path
+
+
 def download(request, individual_id):
+    """The uploaded VCF exactly as stored (a .vcf.gz stays gzip), streamed instead of read into memory."""
     individual = get_owned_individual(request, individual_id)
-    
-    filepath = os.path.dirname(str(individual.vcf_file.name))
-    filename = os.path.basename(str(individual.vcf_file.name))
-    
-    path = ''
-    # os.chmod("%s/genomes/%s/%s" % (settings.MEDIA_ROOT, individual.user, individual.id), 0777)
-
-    
-    # if filename.endswith('vcf.zip'):
-       # basename = filename.split('.vcf.zip')[0]       
-    # elif filename.endswith('.zip'):
-       # basename = filename.split('.zip')[0]       
-    # else:
-       # basename = filename.split('.vcf')[0]
-    #print basename
-    #print path
-    #print filepath
-    
-    fullpath = '%s/%s' % (filepath, filename)
-    if filename.endswith('.gz'):
-        vcffile = gzip.open(fullpath, 'r')
-    else:
-        vcffile = open(fullpath, 'r')
-
-    content = vcffile.read()
-    vcffile.close()
-
-    response = HttpResponse(content, content_type='text/plain')
-    response['Content-Disposition'] = 'attachment; filename=%s' % filename
-    response['Content-Length'] = os.path.getsize(fullpath)
-    return response
-
+    path = _stored_file_path(individual.vcf_file.name)
+    return FileResponse(open(path, 'rb'), as_attachment=True, filename=os.path.basename(path))
 
 
 def download_annotated(request, individual_id):
     individual = get_owned_individual(request, individual_id)
-    
-    filepath = os.path.dirname(str(individual.vcf_file.name))
-    filename = os.path.basename(str(individual.vcf_file.name))
-    
-    # path = settings.MEDIA_ROOT
-    # if filename.endswith('vcf.zip'):
-       # basename = filename.split('.vcf.zip')[0]       
-    # else:
-    
-    basename = filename.split('.vcf')[0]
-    
-    fullpath = '%s/annotation.final.vcf.zip' % (filepath)
-
-    vcffile = open(fullpath, 'rb')
-
-    response = HttpResponse(vcffile, content_type='application/x-zip-compressed')
-    # # response['Content-Encoding'] = 'gzip'
-    response['Content-Disposition'] = 'attachment; filename=%s.annotated.rockbio.vcf.zip' % basename
-    response['Content-Length'] = os.path.getsize(fullpath)
-    return response
+    vcf_path = str(individual.vcf_file.name)
+    basename = os.path.basename(vcf_path).split('.vcf')[0]
+    path = _stored_file_path(os.path.join(os.path.dirname(vcf_path), 'annotation.final.vcf.zip'))
+    return FileResponse(open(path, 'rb'), as_attachment=True, filename='%s.annotated.mendelmd.vcf.zip' % basename,
+                        content_type='application/zip')
 
 @login_required
 def create_group(request):
