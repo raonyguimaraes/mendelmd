@@ -46,5 +46,18 @@ def index(request):
     return render(request, 'dashboard/dashboard.html', context)
 
 
+ROBOTS_TXT = """# The app pages are per-user and behind a login; crawling them only produces
+# login redirects (and load). Only the landing page is meant to be indexed.
+User-agent: *
+Allow: /$
+Disallow: /
+"""
+
+
+def robots_txt(request):
+    from django.http import HttpResponse
+    return HttpResponse(ROBOTS_TXT, content_type="text/plain")
+
+
 def docs(request):
     return redirect("https://rockbio.readthedocs.io/")

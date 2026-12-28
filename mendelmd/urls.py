@@ -23,6 +23,7 @@ urlpatterns = [
     path("", views.index, name="index"),
 
     path("docs/", views.docs, name="docs"),
+    path("robots.txt", views.robots_txt, name="robots_txt"),
 
 
     path("admin/", admin.site.urls),

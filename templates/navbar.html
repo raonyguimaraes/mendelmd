@@ -1,3 +1,4 @@
+{% load socialaccount %}
 {% load static %}
 
 <!-- start navigation -->
@@ -19,7 +20,9 @@
 				<li><a href="#download">Download</a></li>
 				<li><a href="#contact">Contact</a></li>
 				<li><a href="{% url 'account_login' %}" class="external">Login</a></li>
-				<li><a id="google_login" href="/accounts/google/login"  class="external"><img src="{% static "img/btn_google_signin_small.png" %}"></a></li>
+				{% get_providers as socialaccount_providers %}{% for provider in socialaccount_providers %}{% if provider.id == "google" %}
+				<li><a id="google_login" href="{% provider_login_url provider process="login" %}" class="external"><img src="{% static "img/btn_google_signin_small.png" %}"></a></li>
+				{% endif %}{% endfor %}
 			</ul>
 		</div>
 	</div>
