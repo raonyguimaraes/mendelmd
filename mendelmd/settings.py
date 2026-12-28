@@ -246,6 +246,20 @@ else:
     except ImportError:
         pass
 
+# CI (and anyone testing against Postgres without the docker settings) selects Postgres by env.
+# Production uses local_settings_docker.py and does not set DB_ENGINE.
+if os.environ.get('DB_ENGINE') == 'postgres':
+    DATABASES = {
+        'default': {
+            'ENGINE': 'django.db.backends.postgresql',
+            'NAME': os.environ.get('DB_NAME', 'postgres'),
+            'USER': os.environ.get('DB_USER', 'postgres'),
+            'PASSWORD': os.environ.get('DB_PASSWORD', ''),
+            'HOST': os.environ.get('DB_HOST', 'localhost'),
+            'PORT': int(os.environ.get('DB_PORT', '5432')),
+        }
+    }
+
 FILE_UPLOAD_PERMISSIONS = 0o0777
 from datetime import timedelta
 

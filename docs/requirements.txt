@@ -1,0 +1,12 @@
+# Build the docs: pip install -r docs/requirements.txt && make -C docs html
+alabaster==0.7.13
+imagesize==1.4.1
+snowballstemmer==2.2.0
+Sphinx==7.2.6
+sphinxcontrib-applehelp==1.0.7
+sphinxcontrib-devhelp==1.0.5
+sphinxcontrib-htmlhelp==2.0.4
+sphinxcontrib-jsmath==1.0.1
+sphinxcontrib-qthelp==1.0.6
+sphinxcontrib-serializinghtml==1.1.9
+docutils<0.21  # Sphinx 7.2 needs it; docs builds only, not the app image
