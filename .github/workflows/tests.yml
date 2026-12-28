@@ -53,4 +53,4 @@ jobs:
         run: python manage.py makemigrations --check --dry-run
 
       - name: Run tests
-        run: python manage.py test files individuals tasks settings dashboard --verbosity=2
+        run: python manage.py test files individuals tasks settings dashboard chat --verbosity=2

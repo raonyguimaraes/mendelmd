@@ -35,6 +35,7 @@ DEBUG = os.environ.get('DJANGO_DEBUG', 'True') == 'True'
 # Application definition
 
 INSTALLED_APPS = [
+    'chat',
     'django.contrib.admin',
     'django.contrib.auth',
     'django.contrib.contenttypes',
@@ -296,3 +297,9 @@ STRIPE_LIVE_MODE = False
 DJSTRIPE_WEBHOOK_SECRET = os.environ.get("DJSTRIPE_WEBHOOK_SECRET", "")
 
 DJSTRIPE_FOREIGN_KEY_TO_FIELD = 'id'
+
+# /chat/ AI assistant (chat app). Needs ANTHROPIC_API_KEY in the environment (.env.secrets);
+# without it the chat page works but answers "not configured".
+CHAT_MODEL = os.environ.get('CHAT_MODEL', 'claude-opus-5-5')
+CHAT_DAILY_LIMIT = int(os.environ.get('CHAT_DAILY_LIMIT', '30'))  # AI messages per user per day
+CHAT_MAX_CHARS = 4000

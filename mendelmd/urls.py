@@ -35,6 +35,7 @@ urlpatterns = [
 
     path("accounts/", include("allauth.urls")),
     path("dashboard/", include("dashboard.urls")),
+    path("chat/", include("chat.urls")),
     path("individuals/", include("individuals.urls")),
 
     # Public, read-only page for a genome flagged is_public (e.g. the GIAB
