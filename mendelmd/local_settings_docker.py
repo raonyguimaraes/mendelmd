@@ -2,6 +2,16 @@
 # -*- coding: utf-8 -*-
 import os
 
+from django.core.exceptions import ImproperlyConfigured
+
+
+def _required_env(name):
+    """Secrets come from the server-only .env.secrets file (see .env.secrets.example), never from this repo."""
+    value = os.environ.get(name)
+    if not value:
+        raise ImproperlyConfigured('%s is not set. Put it in .env.secrets next to docker-compose.yml.' % name)
+    return value
+
 BASE_DIR = os.path.dirname(os.path.dirname(__file__))
 
 DATABASES = {
@@ -9,13 +19,13 @@ DATABASES = {
         'ENGINE': 'django.db.backends.postgresql_psycopg2',
         'NAME': 'postgres',
         'USER': 'postgres',
-        'PASSWORD': 'postgres',
+        'PASSWORD': _required_env('DB_PASSWORD'),
         'HOST': 'db',
         'PORT': 5432,
     }
 }
 
-SECRET_KEY = os.environ.get('SECRET_KEY', '*efl#$$!@93)8397wwf8hy3873&ad8h7d2w-JKFCGYURaonyGUimaraesCorreayus5mzcx&@')
+SECRET_KEY = _required_env('SECRET_KEY')
 
 DEBUG = False
 
