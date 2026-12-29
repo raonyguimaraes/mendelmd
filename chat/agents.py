@@ -36,8 +36,10 @@ def _get_client():
         if not os.environ.get('ANTHROPIC_API_KEY'):
             raise ChatNotConfigured()
         import anthropic
-        # Must finish well inside gunicorn's 120 s worker timeout.
-        _client = anthropic.Anthropic(timeout=90.0, max_retries=1)
+        # Must finish well inside gunicorn's 120 s worker timeout (--timeout 120, 3 sync workers):
+        # 60 s per request and NO retry, so the worst case is ~60 s. (90 s + 1 retry could run ~180 s
+        # and the worker would be killed first, or three slow chats would hold all three workers.)
+        _client = anthropic.Anthropic(timeout=60.0, max_retries=0)
     return _client
 
 
