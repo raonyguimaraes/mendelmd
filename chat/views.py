@@ -1,10 +1,12 @@
 import logging
 
 from django.conf import settings
-from django.utils import timezone
-from django.shortcuts import render, get_object_or_404, redirect
 from django.contrib.auth.decorators import login_required
+from django.contrib.auth.models import User
+from django.db import transaction
 from django.http import JsonResponse
+from django.shortcuts import render, get_object_or_404, redirect
+from django.utils import timezone
 from django.views.decorators.http import require_POST
 
 from .models import Conversation, Message
@@ -15,12 +17,13 @@ log = logging.getLogger(__name__)
 
 @login_required
 def index(request):
-    conversations = Conversation.objects.filter(user=request.user)
-    # Auto-create a conversation on first visit
-    if not conversations.exists():
-        conv = Conversation.objects.create(user=request.user)
-    else:
-        conv = conversations.first()
+    # Auto-create a conversation on first visit. The per-user row lock stops two
+    # simultaneous first visits from creating two conversations.
+    with transaction.atomic():
+        User.objects.select_for_update().get(pk=request.user.pk)
+        conv = Conversation.objects.filter(user=request.user).first()
+        if conv is None:
+            conv = Conversation.objects.create(user=request.user)
     return redirect('chat_conversation', conversation_id=conv.id)
 
 
@@ -48,6 +51,12 @@ def ai_messages_today(user):
                                   created_at__gte=since).count()
 
 
+def _title_if_first(conv, content):
+    if conv.messages.filter(role='user').count() == 1:
+        conv.title = content[:60]
+    conv.save()  # bumps updated_at so the conversation list stays in order
+
+
 @login_required
 @require_POST
 def send_message(request, conversation_id):
@@ -56,33 +65,34 @@ def send_message(request, conversation_id):
     if not content:
         return JsonResponse({'error': 'empty'}, status=400)
     if len(content) > settings.CHAT_MAX_CHARS:
-        return _system(conv, 'Message too long (max %d characters).' % settings.CHAT_MAX_CHARS, save=False)
+        return _notice('Message too long (max %d characters).' % settings.CHAT_MAX_CHARS)
 
     ai = uses_ai(content)
-    if ai and ai_messages_today(request.user) >= settings.CHAT_DAILY_LIMIT:
-        return _system(conv, 'Daily limit reached (%d AI messages per day). It resets at midnight UTC.'
-                       % settings.CHAT_DAILY_LIMIT, save=False)
-
-    Message.objects.create(conversation=conv, role='user', agent='claude' if ai else 'annotation',
-                           content=content)
+    # Serialize this user's sends (the per-user row lock is held only around the check and
+    # the insert, not during the AI call) so two tabs cannot both slip past the daily limit.
+    with transaction.atomic():
+        User.objects.select_for_update().get(pk=request.user.pk)
+        if ai and ai_messages_today(request.user) >= settings.CHAT_DAILY_LIMIT:
+            return _notice('Daily limit reached (%d AI messages per day). It resets at midnight UTC.'
+                           % settings.CHAT_DAILY_LIMIT)
+        user_msg = Message.objects.create(conversation=conv, role='user', agent='claude' if ai else 'annotation',
+                                          content=content)
     try:
         agent, reply = dispatch(content, conv, request.user)
     except ChatNotConfigured:
-        return _system(conv, 'The AI assistant is not configured on this server yet.')
+        user_msg.delete()  # a failed AI call must not stay in the history or count toward the limit
+        return _notice('The AI assistant is not configured on this server yet.')
     except Exception:
         log.exception('chat reply failed (conversation %s)', conv.id)
-        return _system(conv, 'The assistant could not answer just now. Please try again in a minute.')
+        user_msg.delete()
+        return _notice('The assistant could not answer just now. Please try again in a minute.')
     msg = Message.objects.create(conversation=conv, role='assistant', agent=agent, content=reply)
-    if conv.messages.filter(role='user').count() == 1:
-        conv.title = content[:60]
-    conv.save()  # bumps updated_at so the conversation list stays in order
+    _title_if_first(conv, content)
     return JsonResponse({'message': msg.to_dict()})
 
 
-def _system(conv, text, save=True):
-    if save:
-        msg = Message.objects.create(conversation=conv, role='system', agent='claude', content=text)
-        return JsonResponse({'message': msg.to_dict()})
+def _notice(text):
+    """A red system bubble for the user; never saved to the conversation."""
     return JsonResponse({'message': {'id': 'notice', 'role': 'system', 'agent': '', 'content': text,
                                      'created_at': ''}})
 
