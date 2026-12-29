@@ -94,3 +94,16 @@ class ChatNotConfiguredTest(TestCase):
             with mock.patch.object(agents, '_client', None):
                 r = self.client.post(reverse('chat_send', args=[conv.id]), {'content': 'hi'})
         self.assertIn('not configured', r.json()['message']['content'])
+
+
+class ChatClientConfigTest(TestCase):
+    def test_client_fits_inside_gunicorn_worker_timeout(self):
+        # gunicorn runs with --timeout 120: one attempt at <= 60 s and no retry keeps the worst case
+        # under it (90 s x 2 attempts could exceed 120 s and get the worker killed).
+        with mock.patch.object(agents, '_client', None), \
+                mock.patch.dict(os.environ, {'ANTHROPIC_API_KEY': 'test-key'}), \
+                mock.patch('anthropic.Anthropic') as ctor:
+            agents._get_client()
+        kwargs = ctor.call_args.kwargs
+        self.assertEqual(kwargs['max_retries'], 0)
+        self.assertLessEqual(kwargs['timeout'], 60.0)
