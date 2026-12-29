@@ -73,6 +73,17 @@ class ChatTest(TestCase):
         with self.assertLogs('chat.views', level='ERROR'):
             r = self.send('hi')
         self.assertNotIn('secret internal detail', r.json()['message']['content'])
+        # a failed AI call must not stay in the history or count toward the daily limit
+        self.assertEqual(Message.objects.count(), 0)
+
+    def test_index_creates_one_conversation(self):
+        User.objects.create_user('dave', 'd@example.org', 'pw-dave-123')
+        self.client.force_login(User.objects.get(username='dave'))
+        r1 = self.client.get(reverse('chat_index'))
+        r2 = self.client.get(reverse('chat_index'))
+        self.assertEqual(r1.status_code, 302)
+        self.assertEqual(r1['Location'], r2['Location'])
+        self.assertEqual(Conversation.objects.filter(user__username='dave').count(), 1)
 
     def test_too_long(self):
         r = self.send('x' * 5000)
@@ -94,6 +105,7 @@ class ChatNotConfiguredTest(TestCase):
             with mock.patch.object(agents, '_client', None):
                 r = self.client.post(reverse('chat_send', args=[conv.id]), {'content': 'hi'})
         self.assertIn('not configured', r.json()['message']['content'])
+        self.assertEqual(Message.objects.count(), 0)
 
 
 class ChatClientConfigTest(TestCase):
