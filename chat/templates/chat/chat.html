@@ -292,6 +292,51 @@
         typingText.style.display = val ? 'inline' : 'none';
     }
 
+    // While an AI reply streams in, its text grows in a temporary bubble; the server's
+    // 'done' event replaces it with the final stored message.
+    function appendStreamingMessage() {
+        var empty = messagesEl.querySelector('p.text-muted');
+        if (empty) empty.remove();
+        var wrapper = document.createElement('div');
+        wrapper.className = 'chat-message chat-assistant chat-agent-claude';
+        wrapper.innerHTML =
+            '<div style="display:flex;justify-content:flex-start;margin-bottom:12px;">' +
+              '<div style="max-width:85%;">' +
+                '<small style="color:#8e44ad;font-weight:bold;display:block;margin-bottom:3px;">Claude</small>' +
+                '<div data-stream-text style="background:#fff;color:#333;border:1px solid #ddd;border-radius:16px;padding:10px 14px;white-space:pre-wrap;word-break:break-word;font-size:14px;line-height:1.5;"></div>' +
+              '</div>' +
+            '</div>';
+        messagesEl.appendChild(wrapper);
+        return {el: wrapper, textEl: wrapper.querySelector('[data-stream-text]'), text: ''};
+    }
+
+    // Server-sent events: blocks of "event: NAME\ndata: JSON\n\n". Calls onEvent(name, data);
+    // onEnd() is called once when the stream closes.
+    function readSse(response, onEvent, onEnd) {
+        var reader = response.body.getReader();
+        var decoder = new TextDecoder();
+        var buf = '';
+        function pump() {
+            return reader.read().then(function(r) {
+                if (r.done) { onEnd(); return; }
+                buf += decoder.decode(r.value, {stream: true});
+                var sep;
+                while ((sep = buf.indexOf('\n\n')) !== -1) {
+                    var block = buf.slice(0, sep);
+                    buf = buf.slice(sep + 2);
+                    var name = 'message', data = [];
+                    block.split('\n').forEach(function(line) {
+                        if (line.indexOf('event:') === 0) name = line.slice(6).trim();
+                        else if (line.indexOf('data:') === 0) data.push(line.slice(5).trim());
+                    });
+                    if (data.length) onEvent(name, JSON.parse(data.join('\n')));
+                }
+                return pump();
+            });
+        }
+        return pump();
+    }
+
     function send() {
         var content = input.value.trim();
         if (!content || sending) return;
@@ -305,11 +350,44 @@
         form.append('csrfmiddlewaretoken', csrfToken);
 
         fetch(sendUrl, {method: 'POST', body: form})
-            .then(function(r) { return r.json(); })
-            .then(function(data) {
-                setSending(false);
-                if (data.message) appendMessage(data.message);
-                input.focus();
+            .then(function(r) {
+                if ((r.headers.get('Content-Type') || '').indexOf('text/event-stream') === -1) {
+                    // local commands (/annotate, /help), notices, errors: plain JSON
+                    return r.json().then(function(data) {
+                        setSending(false);
+                        if (data.message) appendMessage(data.message);
+                        input.focus();
+                    });
+                }
+                var bubble = null;
+                var finished = false;
+                function finish() {
+                    if (finished) return;
+                    finished = true;
+                    setSending(false);
+                    if (bubble) { bubble.el.remove(); bubble = null; }
+                    input.focus();
+                }
+                return readSse(r, function(name, data) {
+                    if (name === 'delta') {
+                        if (!bubble) bubble = appendStreamingMessage();
+                        bubble.text += data.text;
+                        bubble.textEl.textContent = bubble.text;
+                        scrollBottom();
+                    } else if (name === 'done') {
+                        if (bubble) { bubble.el.remove(); bubble = null; }
+                        finished = true;
+                        appendMessage(data.message);
+                        setSending(false);
+                        input.focus();
+                    } else if (name === 'error') {
+                        if (bubble) { bubble.el.remove(); bubble = null; }
+                        finished = true;
+                        appendMessage({id: 'err', role: 'system', agent: '', content: data.content, created_at: ''});
+                        setSending(false);
+                        input.focus();
+                    }
+                }, finish);
             })
             .catch(function() {
                 setSending(false);
