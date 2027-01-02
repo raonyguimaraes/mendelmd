@@ -1,3 +1,4 @@
+import json
 import os
 from types import SimpleNamespace
 from unittest import mock
@@ -16,6 +17,41 @@ def fake_response(text='Hi there', stop_reason='end_turn'):
                                     SimpleNamespace(type='text', text=text)])
 
 
+class FakeStream:
+    """Stands in for anthropic's BetaMessageStream: text_stream yields the deltas (an Exception
+    item is raised instead), get_final_message returns the accumulated message."""
+
+    def __init__(self, chunks, final):
+        self._chunks = chunks
+        self._final = final
+
+    @property
+    def text_stream(self):
+        for c in self._chunks:
+            if isinstance(c, Exception):
+                raise c
+            yield c
+
+    def get_final_message(self):
+        return self._final
+
+
+class FakeStreamManager:
+    def __init__(self, stream=None, enter_error=None):
+        self.stream = stream
+        self.enter_error = enter_error
+        self.exited = False
+
+    def __enter__(self):
+        if self.enter_error is not None:
+            raise self.enter_error
+        return self.stream
+
+    def __exit__(self, *exc):
+        self.exited = True
+        return False
+
+
 @override_settings(CHAT_DAILY_LIMIT=2, CHAT_MODEL='claude-opus-5-5')
 class ChatTest(TestCase):
     def setUp(self):
@@ -24,13 +60,31 @@ class ChatTest(TestCase):
         self.conv = Conversation.objects.create(user=self.user)
         self.client.force_login(self.user)
         self.api = mock.MagicMock()
-        self.api.beta.messages.create.return_value = fake_response()
+        self.set_stream(['Hi ', 'there'], fake_response('Hi there'))
         p = mock.patch.object(agents, '_get_client', return_value=self.api)
         p.start()
         self.addCleanup(p.stop)
 
+    def set_stream(self, chunks, final, **kw):
+        self.stream_mgr = FakeStreamManager(FakeStream(chunks, final), **kw)
+        self.api.beta.messages.stream.return_value = self.stream_mgr
+
     def send(self, text, conv=None):
         return self.client.post(reverse('chat_send', args=[(conv or self.conv).id]), {'content': text})
+
+    def events(self, r):
+        """Consume an SSE response into [(event name, parsed data), ...]."""
+        body = b''.join(r.streaming_content).decode()
+        out = []
+        for block in body.strip().split('\n\n'):
+            name, data = None, None
+            for line in block.splitlines():
+                if line.startswith('event:'):
+                    name = line[6:].strip()
+                elif line.startswith('data:'):
+                    data = json.loads(line[5:].strip())
+            out.append((name, data))
+        return out
 
     def test_login_required(self):
         self.client.logout()
@@ -38,13 +92,22 @@ class ChatTest(TestCase):
         self.assertEqual(r.status_code, 302)
         self.assertIn('/accounts/login/', r['Location'])
 
-    def test_reply_and_request_shape(self):
+    def test_reply_streams_and_request_shape(self):
         r = self.send('What is a compound heterozygote?')
-        self.assertEqual(r.json()['message']['content'], 'Hi there')
-        kw = self.api.beta.messages.create.call_args.kwargs
+        self.assertEqual(r['Content-Type'], 'text/event-stream')
+        evs = self.events(r)
+        self.assertEqual([n for n, _ in evs], ['delta', 'delta', 'done'])
+        self.assertEqual(evs[0][1]['text'], 'Hi ')
+        self.assertEqual(evs[1][1]['text'], 'there')
+        self.assertEqual(evs[-1][1]['message']['content'], 'Hi there')
+        kw = self.api.beta.messages.stream.call_args.kwargs
         self.assertEqual(kw['model'], 'claude-opus-5-5')
         self.assertEqual(kw['messages'], [{'role': 'user', 'content': 'What is a compound heterozygote?'}])
         self.assertEqual(kw['fallbacks'], 'default')
+        self.assertEqual(kw['betas'], ['server-side-fallback-2026-07-01'])
+        self.assertTrue(self.stream_mgr.exited)
+        self.assertEqual(Message.objects.get(role='assistant').content, 'Hi there')
+        self.assertEqual(Conversation.objects.get(pk=self.conv.pk).title, 'What is a compound heterozygote?')
 
     def test_other_users_conversation_is_404(self):
         theirs = Conversation.objects.create(user=self.other)
@@ -52,28 +115,52 @@ class ChatTest(TestCase):
         self.assertEqual(self.client.get(reverse('chat_conversation', args=[theirs.id])).status_code, 404)
 
     def test_daily_limit(self):
-        self.send('one')
-        self.send('two')
+        self.events(self.send('one'))
+        self.events(self.send('two'))
         r = self.send('three')
         self.assertIn('Daily limit', r.json()['message']['content'])
-        self.assertEqual(self.api.beta.messages.create.call_count, 2)
+        self.assertEqual(self.api.beta.messages.stream.call_count, 2)
         self.assertEqual(Message.objects.filter(role='user').count(), 2)
 
     def test_annotate_does_not_use_ai_or_limit_and_stays_out_of_history(self):
         for _ in range(3):
             r = self.send('/annotate list')
             self.assertIn('No individuals', r.json()['message']['content'])
-        self.api.beta.messages.create.assert_not_called()
-        self.send('real question')
-        sent = self.api.beta.messages.create.call_args.kwargs['messages']
+        self.api.beta.messages.stream.assert_not_called()
+        self.events(self.send('real question'))
+        sent = self.api.beta.messages.stream.call_args.kwargs['messages']
         self.assertEqual(sent, [{'role': 'user', 'content': 'real question'}])
 
     def test_api_error_is_generic(self):
-        self.api.beta.messages.create.side_effect = RuntimeError('secret internal detail')
+        self.api.beta.messages.stream.side_effect = RuntimeError('secret internal detail')
         with self.assertLogs('chat.views', level='ERROR'):
             r = self.send('hi')
         self.assertNotIn('secret internal detail', r.json()['message']['content'])
         # a failed AI call must not stay in the history or count toward the daily limit
+        self.assertEqual(Message.objects.count(), 0)
+
+    def test_stream_open_error_is_generic(self):
+        self.set_stream([], fake_response(), enter_error=RuntimeError('secret internal detail'))
+        with self.assertLogs('chat.views', level='ERROR'):
+            r = self.send('hi')
+        self.assertNotIn('secret internal detail', r.json()['message']['content'])
+        self.assertEqual(Message.objects.count(), 0)
+
+    def test_mid_stream_error_keeps_partial_reply(self):
+        self.set_stream(['Partial ', RuntimeError('boom')], fake_response('Partial '))
+        with self.assertLogs('chat.views', level='ERROR'):
+            evs = self.events(self.send('hi'))
+        self.assertEqual([n for n, _ in evs], ['delta', 'done'])
+        stored = Message.objects.get(role='assistant').content
+        self.assertEqual(stored, 'Partial\n\n[Reply interrupted — connection lost.]')
+        self.assertEqual(evs[-1][1]['message']['content'], stored)
+
+    def test_mid_stream_error_before_text_drops_the_attempt(self):
+        self.set_stream([RuntimeError('boom')], fake_response())
+        with self.assertLogs('chat.views', level='ERROR'):
+            evs = self.events(self.send('hi'))
+        self.assertEqual([n for n, _ in evs], ['error'])
+        self.assertIn('could not answer', evs[0][1]['content'])
         self.assertEqual(Message.objects.count(), 0)
 
     def test_index_creates_one_conversation(self):
@@ -88,11 +175,18 @@ class ChatTest(TestCase):
     def test_too_long(self):
         r = self.send('x' * 5000)
         self.assertIn('too long', r.json()['message']['content'])
-        self.api.beta.messages.create.assert_not_called()
+        self.api.beta.messages.stream.assert_not_called()
 
     def test_refusal(self):
-        self.api.beta.messages.create.return_value = fake_response('', 'refusal')
-        self.assertIn("can't help", self.send('hi').json()['message']['content'])
+        self.set_stream([], fake_response('', 'refusal'))
+        evs = self.events(self.send('hi'))
+        self.assertEqual(evs[-1][0], 'done')
+        self.assertIn("can't help", evs[-1][1]['message']['content'])
+
+    def test_cut_short_marker(self):
+        self.set_stream(['long...'], fake_response('long...', 'max_tokens'))
+        evs = self.events(self.send('hi'))
+        self.assertTrue(evs[-1][1]['message']['content'].endswith('[Reply cut short: too long.]'))
 
 
 class ChatNotConfiguredTest(TestCase):

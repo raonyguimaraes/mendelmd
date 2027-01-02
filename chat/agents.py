@@ -1,4 +1,4 @@
-"""Chat backends: Claude (Anthropic API) and a small /annotate status helper.
+"""Chat backends: Claude (Anthropic API, streamed) and a small /annotate status helper.
 
 Only the text a user types in the chat is sent to the Anthropic API. No genome, VCF or
 sample data is attached. Cost is bounded by settings.CHAT_DAILY_LIMIT messages per user per day.
@@ -54,10 +54,15 @@ def _history(conversation):
     return history
 
 
-def run_claude(conversation):
-    """Reply to the conversation, whose last message is the user's new message."""
+def claude_stream(conversation):
+    """Open a streamed reply to the conversation whose last message is the user's new message.
+
+    Returns the SDK's stream context manager: ``with cm as stream: stream.text_stream ...``.
+    Entering it sends the request (API errors surface there); ChatNotConfigured is raised first
+    when no key is set. The last message is read with ``stream.get_final_message()``.
+    """
     client = _get_client()
-    response = client.beta.messages.create(
+    return client.beta.messages.stream(
         model=settings.CHAT_MODEL,
         max_tokens=16000,
         output_config={'effort': 'low'},
@@ -66,6 +71,10 @@ def run_claude(conversation):
         system=SYSTEM_PROMPT,
         messages=_history(conversation),
     )
+
+
+def claude_reply_text(response):
+    """The text to store for a finished response (refusal, cut-short marker, empty reply)."""
     if response.stop_reason == 'refusal':
         return "Sorry, I can't help with that request."
     text = '\n'.join(b.text for b in response.content if b.type == 'text').strip()
@@ -109,14 +118,12 @@ HELP = ('Ask anything about variants, genetics or using Mendel,MD.\n'
         'Your samples are never sent to the AI; only what you type here is.')
 
 
-def dispatch(user_message, conversation, user):
-    """Return (agent, reply). Raises ChatNotConfigured or anthropic errors for Claude."""
+def dispatch(user_message, user):
+    """Local commands that never call the AI (/annotate, /help). Returns (agent, reply)."""
     msg = user_message.strip()
     if msg.startswith('/annotate'):
         return 'annotation', run_annotation_agent(msg[len('/annotate'):], user)
-    if msg.startswith('/help'):
-        return 'annotation', HELP
-    return 'claude', run_claude(conversation)
+    return 'annotation', HELP
 
 
 def uses_ai(user_message):
