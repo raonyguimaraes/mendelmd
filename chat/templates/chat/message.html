@@ -17,7 +17,7 @@
   <div style="max-width:85%;">
     <small style="font-weight:bold;display:block;margin-bottom:3px;font-size:12px;
       color:{% if msg.agent == 'annotation' %}#27ae60{% elif msg.agent == 'custom' %}#2980b9{% else %}#8e44ad{% endif %};">
-      {{ msg.get_agent_display }}
+      {% if msg.agent == 'claude' %}Assistant{% else %}{{ msg.get_agent_display }}{% endif %}
     </small>
     <div style="background:#fff;border:1px solid #ddd;color:#333;border-radius:16px;padding:10px 14px;white-space:pre-wrap;word-break:break-word;font-size:14px;line-height:1.5;">{{ msg.content }}</div>
     <small style="color:#aaa;display:block;margin-top:3px;font-size:11px;">{{ msg.created_at }}</small>
