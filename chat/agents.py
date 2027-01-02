@@ -1,11 +1,14 @@
-"""Chat backends: Claude (Anthropic API, streamed) and a small /annotate status helper.
+"""Chat backends: DeepSeek (chat-completions API, streamed) and a small /annotate status helper.
 
-Only the text a user types in the chat is sent to the Anthropic API. No genome, VCF or
+Only the text a user types in the chat is sent to the DeepSeek API. No genome, VCF or
 sample data is attached. Cost is bounded by settings.CHAT_DAILY_LIMIT messages per user per day.
 """
 import json
 import logging
 import os
+from types import SimpleNamespace
+
+import requests
 
 from django.conf import settings
 from django.utils.text import slugify
@@ -22,61 +25,118 @@ SYSTEM_PROMPT = (
     'Be concise and accurate, and say when something needs confirmation by a clinical geneticist.'
 )
 HISTORY_MESSAGES = 20  # earlier turns sent with each request (text only)
-
-_client = None
+DEEPSEEK_URL = 'https://api.deepseek.com/chat/completions'
+AGENT = 'claude'  # the stored agent id for AI replies (kept for existing rows/limits)
 
 
 class ChatNotConfigured(Exception):
     pass
 
 
-def _get_client():
-    global _client
-    if _client is None:
-        if not os.environ.get('ANTHROPIC_API_KEY'):
-            raise ChatNotConfigured()
-        import anthropic
-        # Must finish well inside gunicorn's 120 s worker timeout (--timeout 120, 3 sync workers):
-        # 60 s per request and NO retry, so the worst case is ~60 s. (90 s + 1 retry could run ~180 s
-        # and the worker would be killed first, or three slow chats would hold all three workers.)
-        _client = anthropic.Anthropic(timeout=60.0, max_retries=0)
-    return _client
+class ChatStreamError(Exception):
+    pass
+
+
+def _api_key():
+    key = os.environ.get('DEEPSEEK_API_KEY')
+    if not key:
+        raise ChatNotConfigured()
+    return key
 
 
 def _history(conversation):
-    # Only Claude turns: /annotate commands and replies (sample names, statuses) never go to the API.
-    msgs = list(conversation.messages.filter(role__in=('user', 'assistant'), agent='claude')
+    # Only AI turns: /annotate commands and replies (sample names, statuses) never go to the API.
+    msgs = list(conversation.messages.filter(role__in=('user', 'assistant'), agent=AGENT)
                 .order_by('-created_at', '-id')[:HISTORY_MESSAGES + 1])
     msgs.reverse()
     history = [{'role': m.role, 'content': m.content} for m in msgs]
-    while history and history[0]['role'] != 'user':  # the API requires a user turn first
+    while history and history[0]['role'] != 'user':  # keep the conversation starting with a user turn
         history.pop(0)
     return history
 
 
-def claude_stream(conversation):
-    """Open a streamed reply to the conversation whose last message is the user's new message.
+class _StreamResponse:
+    """One streamed DeepSeek reply: text_stream yields the content deltas (reasoning_content is
+    ignored), get_final_message() returns the accumulated reply for reply_text()."""
 
-    Returns the SDK's stream context manager: ``with cm as stream: stream.text_stream ...``.
+    def __init__(self, resp):
+        self._resp = resp
+        self._parts = []
+        self._finish_reason = None
+
+    @property
+    def text_stream(self):
+        for line in self._resp.iter_lines(decode_unicode=True):
+            if not line or not line.startswith('data:'):
+                continue
+            data = line[5:].strip()
+            if data == '[DONE]':
+                break
+            try:
+                chunk = json.loads(data)
+            except ValueError:
+                continue
+            choice = (chunk.get('choices') or [{}])[0]
+            piece = (choice.get('delta') or {}).get('content')
+            if piece:
+                self._parts.append(piece)
+                yield piece
+            if choice.get('finish_reason'):
+                self._finish_reason = choice['finish_reason']
+
+    def get_final_message(self):
+        stop = 'max_tokens' if self._finish_reason == 'length' else 'end_turn'
+        return SimpleNamespace(stop_reason=stop,
+                               content=[SimpleNamespace(type='text', text=''.join(self._parts))])
+
+    def close(self):
+        self._resp.close()
+
+
+class _StreamContext:
+    """Context manager returned by chat_stream(); opens the HTTP request on __enter__."""
+
+    def __init__(self, conversation, key):
+        self._conversation = conversation
+        self._key = key
+        self._stream = None
+
+    def __enter__(self):
+        payload = {
+            'model': settings.CHAT_MODEL,
+            'messages': [{'role': 'system', 'content': SYSTEM_PROMPT}] + _history(self._conversation),
+            'stream': True,
+            'max_tokens': settings.CHAT_MAX_TOKENS,
+            'reasoning_effort': settings.CHAT_REASONING_EFFORT,
+        }
+        # Must finish well inside gunicorn's 120 s worker timeout (--timeout 120, 3 sync workers):
+        # one request, no retry, 60 s read timeout, bounded output.
+        resp = requests.post(DEEPSEEK_URL, json=payload, stream=True, timeout=(10, 60),
+                             headers={'Authorization': 'Bearer ' + self._key})
+        if resp.status_code != 200:
+            resp.close()
+            raise ChatStreamError('DeepSeek API returned HTTP %s' % resp.status_code)
+        self._stream = _StreamResponse(resp)
+        return self._stream
+
+    def __exit__(self, *exc):
+        if self._stream is not None:
+            self._stream.close()
+        return False
+
+
+def chat_stream(conversation):
+    """Streamed reply to the conversation whose last message is the user's new message.
+
+    Returns a context manager: ``with chat_stream(conv) as stream: stream.text_stream ...``.
     Entering it sends the request (API errors surface there); ChatNotConfigured is raised first
-    when no key is set. The last message is read with ``stream.get_final_message()``.
+    when no key is set. The stored text comes from ``reply_text(stream.get_final_message())``.
     """
-    client = _get_client()
-    return client.beta.messages.stream(
-        model=settings.CHAT_MODEL,
-        max_tokens=16000,
-        output_config={'effort': 'low'},
-        betas=['server-side-fallback-2026-07-01'],
-        fallbacks='default',
-        system=SYSTEM_PROMPT,
-        messages=_history(conversation),
-    )
+    return _StreamContext(conversation, _api_key())
 
 
-def claude_reply_text(response):
-    """The text to store for a finished response (refusal, cut-short marker, empty reply)."""
-    if response.stop_reason == 'refusal':
-        return "Sorry, I can't help with that request."
+def reply_text(response):
+    """The text to store for a finished response (cut-short marker, empty reply)."""
     text = '\n'.join(b.text for b in response.content if b.type == 'text').strip()
     if response.stop_reason == 'max_tokens':
         text += '\n\n[Reply cut short: too long.]'

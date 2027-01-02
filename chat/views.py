@@ -11,7 +11,7 @@ from django.utils import timezone
 from django.views.decorators.http import require_POST
 
 from .models import Conversation, Message
-from .agents import ChatNotConfigured, claude_reply_text, claude_stream, dispatch, uses_ai
+from .agents import AGENT, ChatNotConfigured, chat_stream, dispatch, reply_text, uses_ai
 
 log = logging.getLogger(__name__)
 
@@ -87,7 +87,7 @@ def send_message(request, conversation_id):
     # Open the stream before replying, so a missing key or an immediate API error can still come
     # back as a plain JSON notice (nothing streamed yet).
     try:
-        stream_cm = claude_stream(conv)
+        stream_cm = chat_stream(conv)
         stream = stream_cm.__enter__()
     except ChatNotConfigured:
         user_msg.delete()  # a failed AI call must not stay in the history or count toward the limit
@@ -108,7 +108,7 @@ def _sse(event, data):
 
 
 def _stream_events(stream_cm, stream, conv, user_msg, content):
-    """Server-sent events for one streamed Claude reply: delta* then done, or error."""
+    """Server-sent events for one streamed AI reply: delta* then done, or error."""
     parts = []
     try:
         try:
@@ -122,7 +122,7 @@ def _stream_events(stream_cm, stream, conv, user_msg, content):
         log.exception('chat stream failed (conversation %s)', conv.id)
         partial = ''.join(parts).rstrip()
         if partial:  # keep what the user already saw, marked as cut off
-            msg = Message.objects.create(conversation=conv, role='assistant', agent='claude',
+            msg = Message.objects.create(conversation=conv, role='assistant', agent=AGENT,
                                          content=partial + '\n\n[Reply interrupted — connection lost.]')
             _title_if_first(conv, content)
             yield _sse('done', {'message': msg.to_dict()})
@@ -130,8 +130,8 @@ def _stream_events(stream_cm, stream, conv, user_msg, content):
             user_msg.delete()
             yield _sse('error', {'content': 'The assistant could not answer just now. Please try again in a minute.'})
         return
-    msg = Message.objects.create(conversation=conv, role='assistant', agent='claude',
-                                 content=claude_reply_text(final))
+    msg = Message.objects.create(conversation=conv, role='assistant', agent=AGENT,
+                                 content=reply_text(final))
     _title_if_first(conv, content)
     yield _sse('done', {'message': msg.to_dict()})
 

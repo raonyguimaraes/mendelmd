@@ -298,8 +298,10 @@ DJSTRIPE_WEBHOOK_SECRET = os.environ.get("DJSTRIPE_WEBHOOK_SECRET", "")
 
 DJSTRIPE_FOREIGN_KEY_TO_FIELD = 'id'
 
-# /chat/ AI assistant (chat app). Needs ANTHROPIC_API_KEY in the environment (.env.secrets);
-# without it the chat page works but answers "not configured".
-CHAT_MODEL = os.environ.get('CHAT_MODEL', 'claude-opus-5-5')
+# /chat/ AI assistant (chat app). DeepSeek chat-completions API; needs DEEPSEEK_API_KEY in the
+# environment (.env.secrets); without it the chat page works but answers "not configured".
+CHAT_MODEL = os.environ.get('CHAT_MODEL', 'deepseek-flash')
+CHAT_MAX_TOKENS = int(os.environ.get('CHAT_MAX_TOKENS', '4096'))  # bounds reply length and time
+CHAT_REASONING_EFFORT = os.environ.get('CHAT_REASONING_EFFORT', 'low')  # low | medium | high | none
 CHAT_DAILY_LIMIT = int(os.environ.get('CHAT_DAILY_LIMIT', '30'))  # AI messages per user per day
 CHAT_MAX_CHARS = 4000
